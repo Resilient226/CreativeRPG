@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#08111f">
+  <title>Creative RPG — Castleberry Hill</title>
+  <link rel="stylesheet" href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css">
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
+  <style>
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:#08111f;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;touch-action:none}
+    #map{position:absolute;inset:0}
+    .hud{position:absolute;z-index:5;top:env(safe-area-inset-top,10px);left:10px;right:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;background:#101d2ddd;border:1px solid #ffffff26;border-radius:14px;backdrop-filter:blur(10px)}
+    .brand{font-weight:800;letter-spacing:.02em;margin-right:auto}
+    input,button{font:inherit}
+    input[type=password]{width:min(250px,45vw);padding:9px;border-radius:8px;border:1px solid #64748b;background:#07111f;color:white}
+    button{border:1px solid #ffffff35;border-radius:9px;background:#263b56;color:white;padding:9px 12px;font-weight:700}
+    button.primary{background:#087eaa;border-color:#51c8ef}
+    button:active{transform:scale(.97)}
+    .pill{font-size:12px;font-weight:700;background:#263b56;padding:8px 10px;border-radius:8px;white-space:nowrap}
+    .scale{display:flex;gap:6px;align-items:center;font-size:12px}
+    .scale input{width:95px}
+    #status{position:absolute;z-index:5;top:100px;left:10px;max-width:min(560px,calc(100vw - 20px));padding:9px 12px;background:#101d2ddd;border-radius:9px;border:1px solid #ffffff26;font-size:12px}
+    #error{color:#fecaca}
+    .stick{position:absolute;z-index:6;left:22px;bottom:calc(25px + env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:#101d2dbb;border:2px solid #ffffff55;display:grid;place-items:center;touch-action:none}
+    .knob{width:54px;height:54px;border-radius:50%;background:#12a9d2;border:2px solid #dff8ff;box-shadow:0 3px 15px #0009;pointer-events:none}
+    .actions{position:absolute;z-index:6;right:18px;bottom:calc(25px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;align-items:stretch}
+    .actions button{min-width:100px;background:#101d2ddd}
+    .actions .discover{background:#087eaa;border-color:#51c8ef;max-width:210px}
+    #drawer{position:absolute;z-index:7;right:10px;top:150px;width:min(340px,calc(100vw - 20px));max-height:55vh;overflow:auto;background:#101d2df2;border:1px solid #ffffff35;border-radius:12px;padding:14px;display:none}
+    #drawer h3{margin:0 0 10px}
+    .item{padding:9px;border-radius:8px;background:#263b56;margin:7px 0;font-size:12px}
+    .muted{color:#cbd5e1;font-size:11px}
+    .cesium-viewer-bottom{left:10px!important;bottom:calc(4px + env(safe-area-inset-bottom))!important;right:auto!important;max-width:65vw}
+    @media(max-width:700px){.hud{gap:6px;padding:8px}.brand{width:100%}#status{top:145px}.scale{font-size:11px}.stick{width:116px;height:116px;left:14px}.actions{right:12px}.pill{font-size:11px;padding:7px}}
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <div class="hud">
+    <div class="brand">CREATIVE RPG <span class="muted">/ CASTLEBERRY HILL</span></div>
+    <input id="apiKey" type="password" autocomplete="off" placeholder="Restricted Google Maps API key" aria-label="Google Maps API key">
+    <button id="load" class="primary">Load real Atlanta</button>
+    <label class="scale">Avatar <b id="heightLabel">15 m</b><input id="height" type="range" min="12" max="18" step=".5" value="15"></label>
+    <span class="pill" id="xp">LVL 1 · 0 XP</span>
+    <span class="pill" id="found">0 / 5 found</span>
+    <button id="journal">Journal</button>
+  </div>
+  <div id="status">Enter your restricted Google Maps Platform key and load the real 3D city. No substitute buildings will be generated.</div>
+  <div class="stick" id="stick"><div class="knob" id="knob"></div></div>
+  <div class="actions">
+    <button id="sprint">Hold to sprint</button>
+    <button id="zoomIn">Zoom +</button>
+    <button id="zoomOut">Zoom −</button>
+    <button id="discover" class="discover" style="display:none">Discover nearby</button>
+  </div>
+  <aside id="drawer"><h3>Discovery Journal</h3><div id="journalItems"></div><p class="muted">Prototype discovery labels and coordinates require field verification before public release.</p></aside>
+</div>
+<script>
+(() => {
+  const CENTER = {lat:33.7510, lon:-84.4000};
+  const LOCATIONS = [
+    {id:"walker",name:"Walker Street Corridor",lat:33.7516,lon:-84.3992,detail:"Explore the Walker Street area.",xp:100},
+    {id:"nelson",name:"Nelson Street Arts Block",lat:33.7524,lon:-84.4008,detail:"Explore the Nelson Street area.",xp:120},
+    {id:"peters",name:"Peters Street Corridor",lat:33.7501,lon:-84.3988,detail:"Explore the historic commercial corridor.",xp:120},
+    {id:"northside",name:"Northside Drive Edge",lat:33.7531,lon:-84.4024,detail:"Explore the district's western edge.",xp:150},
+    {id:"rail",name:"Castleberry Rail Area",lat:33.7495,lon:-84.4015,detail:"Explore the southern rail corridor.",xp:150}
+  ];
+  const $ = id => document.getElementById(id);
+  let viewer=null, tileset=null, avatar=[], markers=[], player={...CENTER}, ground=null;
+  let height=15, heading=0, pitch=-0.48, range=65, xp=0, discovered=new Set(), nearby=null;
+  let input={x:0,y:0}, stickId=null, stickCenter={x:0,y:0}, sprint=false, drag=null, frame=0, last=0;
+  const status = (message, bad=false) => { $("status").textContent=message; $("status").id=bad?"error":"status"; };
+  const setStatus = (message, bad=false) => { $("status").textContent=message; $("status").style.color=bad?"#fecaca":"#f8fafc"; };
+  const distance = (a,b) => {
+    const r=6371000, rad=x=>x*Math.PI/180, dLat=rad(b.lat-a.lat), dLon=rad(b.lon-a.lon);
+    const q=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+    return 2*r*Math.atan2(Math.sqrt(q),Math.sqrt(1-q));
+  };
+  const updateHud = () => {
+    $("xp").textContent="LVL "+(Math.floor(xp/250)+1)+" · "+xp+" XP";
+    $("found").textContent=discovered.size+" / "+LOCATIONS.length+" found";
+    $("heightLabel").textContent=height.toFixed(1)+" m";
+    $("journalItems").innerHTML=LOCATIONS.map(l=>'<div class="item"><b>'+l.name+'</b><br><span class="muted">'+(discovered.has(l.id)?"Discovered · +"+l.xp+" XP":"Not discovered")+'</span></div>').join("");
+  };
+  const localPoint = (base, east, north, up) => {
+    const frame=Cesium.Transforms.eastNorthUpToFixedFrame(base);
+    return Cesium.Matrix4.multiplyByPoint(frame,new Cesium.Cartesian3(east,north,up),new Cesium.Cartesian3());
+  };
+  const makeAvatar = () => {
+    const specs=[
+      ["torso",[1.25,.8,2.65],[0,0,.63]],
+      ["pelvis",[.9,.7,.85],[0,0,.43]],
+      ["head",[.78,.76,.95],[0,0,.91]],
+      ["leftLeg",[.42,.48,2.25],[-.36,0,.17]],
+      ["rightLeg",[.42,.48,2.25],[.36,0,.17]],
+      ["leftArm",[.42,.45,2.2],[-1.18,0,.64]],
+      ["rightArm",[.42,.45,2.2],[1.18,0,.64]]
+    ];
+    avatar=specs.map(([name,radii,offset])=>({
+      name,radii,offset,
+      entity:viewer.entities.add({name:"Giant Explorer "+name,position:ground,ellipsoid:{
+        radii:new Cesium.Cartesian3(...radii),material:Cesium.Color.fromCssColorString(
+          name==="head"||name.includes("Arm")?"#9b654b":name==="torso"?"#16b6d5":"#243d68"),
+        outline:true,outlineColor:Cesium.Color.BLACK.withAlpha(.35)
+      }})
+    }));
+  };
+  const placeAvatar = () => {
+    if(!ground||!avatar.length)return;
+    const scale=height/15, orientation=Cesium.Transforms.headingPitchRollQuaternion(
+      ground,new Cesium.HeadingPitchRoll(heading,0,0));
+    for(const part of avatar){
+      part.entity.position=localPoint(ground,part.offset[0]*height,part.offset[1]*height,part.offset[2]*height);
+      part.entity.orientation=orientation;
+      part.entity.ellipsoid.radii=new Cesium.Cartesian3(...part.radii.map(v=>v*scale));
+    }
+  };
+  const sampleGround = (lat,lon) => {
+    const probe=Cesium.Cartesian3.fromDegrees(lon,lat,120);
+    return viewer.scene.clampToHeight(probe,undefined,1.0);
+  };
+  const placeMarkers = () => {
+    if(markers.length)return;
+    markers=LOCATIONS.map(loc=>{
+      const p=sampleGround(loc.lat,loc.lon);
+      if(!p)return null;
+      return viewer.entities.add({name:loc.name,position:Cesium.Cartesian3.add(p,Cesium.Cartesian3.multiplyByScalar(Cesium.Cartesian3.normalize(p,new Cesium.Cartesian3()),4,new Cesium.Cartesian3()),new Cesium.Cartesian3()),point:{pixelSize:15,color:Cesium.Color.CYAN,outlineColor:Cesium.Color.WHITE,outlineWidth:2},label:{text:loc.name,font:"13px sans-serif",fillColor:Cesium.Color.WHITE,outlineColor:Cesium.Color.BLACK,outlineWidth:3,style:Cesium.LabelStyle.FILL_AND_OUTLINE,verticalOrigin:Cesium.VerticalOrigin.BOTTOM,pixelOffset:new Cesium.Cartesian2(0,-18)}});
+    }).filter(Boolean);
+  };
+  const updateCamera = () => {
+    if(!ground||!viewer)return;
+    viewer.camera.lookAt(ground,new Cesium.HeadingPitchRange(heading,pitch,range));
+  };
+  const setNearby = () => {
+    let best=null, bestD=Infinity;
+    for(const loc of LOCATIONS){
+      if(discovered.has(loc.id))continue;
+      const d=distance(player,loc);
+      if(d<35&&d<bestD){best=loc;bestD=d;}
+    }
+    nearby=best;
+    $("discover").style.display=best?"block":"none";
+    $("discover").textContent=best?"Discover "+best.name+" (+"+best.xp+" XP)":"Discover nearby";
+  };
+  const discover = () => {
+    if(!nearby)return;
+    discovered.add(nearby.id); xp+=nearby.xp;
+    setStatus("Discovered "+nearby.name+". You earned "+nearby.xp+" XP.");
+    nearby=null; setNearby(); updateHud();
+  };
+  const load = async () => {
+    const key=$("apiKey").value.trim();
+    if(!key){setStatus("Paste your restricted Google Maps API key first.",true);return;}
+    $("load").disabled=true; setStatus("Connecting to Google Photorealistic 3D Tiles…");
+    if(viewer&&!viewer.isDestroyed())viewer.destroy();
+    viewer=null; avatar=[]; markers=[]; ground=null; tileset=null; player={...CENTER};
+    try{
+      viewer=new Cesium.Viewer("map",{globe:false,timeline:false,animation:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,scene3DOnly:true});
+      viewer.scene.showCreditsOnScreen=true;
+      viewer.scene.screenSpaceCameraController.enableRotate=false;
+      viewer.scene.screenSpaceCameraController.enableTilt=false;
+      viewer.scene.screenSpaceCameraController.enableLook=false;
+      viewer.scene.screenSpaceCameraController.enableTranslate=false;
+      viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(CENTER.lon,CENTER.lat,420),orientation:{heading:0,pitch:Cesium.Math.toRadians(-38),roll:0}});
+      tileset=await Cesium.createGooglePhotorealistic3DTileset({key});
+      viewer.scene.primitives.add(tileset);
+      setStatus("Google 3D tiles requested. Waiting for Castleberry Hill surface geometry…");
+      const waitGround=()=>new Promise((resolve,reject)=>{
+        let tries=0;
+        const check=()=>{if(!viewer||viewer.isDestroyed())return reject(new Error("Map viewer closed.")); const p=sampleGround(player.lat,player.lon); if(p)return resolve(p); if(++tries>120)return reject(new Error("No 3D surface returned at the Castleberry Hill spawn point. Check tile coverage, API key restrictions, and billing.")); requestAnimationFrame(check);};
+        check();
+      });
+      ground=await waitGround();
+      makeAvatar(); placeAvatar(); placeMarkers(); updateCamera(); updateHud(); setNearby();
+      setStatus("Real Google 3D city loaded. Use the joystick to move the giant explorer.");
+      if(frame)cancelAnimationFrame(frame); last=performance.now(); frame=requestAnimationFrame(tick);
+    }catch(e){setStatus("Map failed: "+(e&&e.message?e.message:String(e)),true);}
+    finally{$("load").disabled=false;}
+  };
+  const tick = now => {
+    if(!viewer||viewer.isDestroyed())return;
+    const dt=Math.min(.05,(now-last)/1000); last=now;
+    const mag=Math.hypot(input.x,input.y);
+    if(ground&&mag>.06){
+      const speed=sprint?10:5, norm=Math.max(1,mag), fwd=input.y/norm, str=input.x/norm;
+      const east=(Math.sin(heading)*fwd+Math.cos(heading)*str)*speed*dt;
+      const north=(Math.cos(heading)*fwd-Math.sin(heading)*str)*speed*dt;
+      const next={lat:player.lat+north/111319.5,lon:player.lon+east/(111319.5*Math.cos(player.lat*Math.PI/180))};
+      if(distance(CENTER,next)<750){
+        const p=sampleGround(next.lat,next.lon);
+        if(p){player=next;ground=p;placeAvatar();setNearby();}
+      }
+    }
+    updateCamera();
+    frame=requestAnimationFrame(tick);
+  };
+  $("load").addEventListener("click",load);
+  $("height").addEventListener("input",e=>{height=Number(e.target.value);updateHud();placeAvatar();});
+  $("discover").addEventListener("click",discover);
+  $("journal").addEventListener("click",()=>{$("drawer").style.display=$("drawer").style.display==="block"?"none":"block";});
+  $("zoomIn").addEventListener("click",()=>{range=Math.max(25,range-10);});
+  $("zoomOut").addEventListener("click",()=>{range=Math.min(180,range+10);});
+  $("sprint").addEventListener("pointerdown",e=>{e.preventDefault();sprint=true;$("sprint").textContent="Sprinting";});
+  ["pointerup","pointercancel","lostpointercapture"].forEach(type=>$("sprint").addEventListener(type,()=>{sprint=false;$("sprint").textContent="Hold to sprint";}));
+  $("stick").addEventListener("pointerdown",e=>{e.preventDefault();stickId=e.pointerId;$("stick").setPointerCapture(e.pointerId);const r=$("stick").getBoundingClientRect();stickCenter={x:r.left+r.width/2,y:r.top+r.height/2};});
+  $("stick").addEventListener("pointermove",e=>{if(e.pointerId!==stickId)return;e.preventDefault();const dx=e.clientX-stickCenter.x,dy=e.clientY-stickCenter.y,r=43,d=Math.min(r,Math.hypot(dx,dy)),a=Math.atan2(dy,dx),x=Math.cos(a)*d,y=Math.sin(a)*d;$("knob").style.transform="translate("+x+"px,"+y+"px)";input={x:x/r,y:-y/r};});
+  const resetStick=e=>{if(e.pointerId!==stickId)return;stickId=null;input={x:0,y:0};$("knob").style.transform="translate(0,0)";};
+  $("stick").addEventListener("pointerup",resetStick); $("stick").addEventListener("pointercancel",resetStick);
+  $("map").addEventListener("pointerdown",e=>{if(e.target.closest(".cesium-viewer-bottom"))return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};$("map").setPointerCapture(e.pointerId);});
+  $("map").addEventListener("pointermove",e=>{if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;heading-=dx*.006;pitch=Cesium.Math.clamp(pitch+dy*.003,-1.15,-.18);});
+  const stopDrag=e=>{if(drag&&drag.id===e.pointerId)drag=null;};
+  $("map").addEventListener("pointerup",stopDrag); $("map").addEventListener("pointercancel",stopDrag);
+  window.addEventListener("keydown",e=>{if(["ArrowUp","w","W"].includes(e.key))input.y=1;if(["ArrowDown","s","S"].includes(e.key))input.y=-1;if(["ArrowLeft","a","A"].includes(e.key))input.x=-1;if(["ArrowRight","d","D"].includes(e.key))input.x=1;});
+  window.addEventListener("keyup",e=>{if(["ArrowUp","w","W","ArrowDown","s","S"].includes(e.key))input.y=0;if(["ArrowLeft","a","A","ArrowRight","d","D"].includes(e.key))input.x=0;});
+  updateHud();
+})();
+</script>
+</body>
+</html>
