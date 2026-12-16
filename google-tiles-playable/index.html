@@ -44,7 +44,7 @@
     <div class="brand">CREATIVE RPG <span class="muted">/ CASTLEBERRY HILL</span></div>
     <input id="apiKey" type="password" autocomplete="off" placeholder="Restricted Google Maps API key" aria-label="Google Maps API key">
     <button id="load" class="primary">Load real Atlanta</button>
-    <label class="scale">Avatar <b id="heightLabel">15 m</b><input id="height" type="range" min="12" max="18" step=".5" value="15"></label>
+    <label class="scale">Avatar <b id="heightLabel">1.8 m</b><input id="height" type="range" min="1.6" max="2.1" step=".05" value="1.8"></label>
     <span class="pill" id="xp">LVL 1 · 0 XP</span>
     <span class="pill" id="found">0 / 5 found</span>
     <button id="journal">Journal</button>
@@ -71,7 +71,7 @@
   ];
   const $ = id => document.getElementById(id);
   let viewer=null, tileset=null, avatar=[], markers=[], player={...CENTER}, ground=null;
-  let height=15, heading=0, pitch=-0.48, range=65, xp=0, discovered=new Set(), nearby=null;
+  let height=1.8, heading=0, pitch=-0.38, range=12, xp=0, discovered=new Set(), nearby=null, walkPhase=0;
   let input={x:0,y:0}, stickId=null, stickCenter={x:0,y:0}, sprint=false, drag=null, frame=0, last=0;
   const status = (message, bad=false) => { $("status").textContent=message; $("status").id=bad?"error":"status"; };
   const setStatus = (message, bad=false) => { $("status").textContent=message; $("status").style.color=bad?"#fecaca":"#f8fafc"; };
@@ -83,7 +83,7 @@
   const updateHud = () => {
     $("xp").textContent="LVL "+(Math.floor(xp/250)+1)+" · "+xp+" XP";
     $("found").textContent=discovered.size+" / "+LOCATIONS.length+" found";
-    $("heightLabel").textContent=height.toFixed(1)+" m";
+    $("heightLabel").textContent=height.toFixed(2)+" m";
     $("journalItems").innerHTML=LOCATIONS.map(l=>'<div class="item"><b>'+l.name+'</b><br><span class="muted">'+(discovered.has(l.id)?"Discovered · +"+l.xp+" XP":"Not discovered")+'</span></div>').join("");
   };
   const localPoint = (base, east, north, up) => {
@@ -92,29 +92,46 @@
   };
   const makeAvatar = () => {
     const specs=[
-      ["torso",[1.25,.8,2.65],[0,0,.63]],
-      ["pelvis",[.9,.7,.85],[0,0,.43]],
-      ["head",[.78,.76,.95],[0,0,.91]],
-      ["leftLeg",[.42,.48,2.25],[-.36,0,.17]],
-      ["rightLeg",[.42,.48,2.25],[.36,0,.17]],
-      ["leftArm",[2.2,.45,.42],[-1.18,0,.64]],
-      ["rightArm",[2.2,.45,.42],[1.18,0,.64]]
+      ["pants",[.30,.19,.22],[0,0,.43],"#252b3b"],
+      ["jacket",[.34,.22,.38],[0,0,.72],"#f2a900"],
+      ["hoodie",[.25,.18,.30],[0,-.015,.73],"#202638"],
+      ["head",[.145,.14,.19],[0,0,1.12],"#8b513c"],
+      ["hairCap",[.16,.15,.12],[0,0,1.27],"#17151a"],
+      ["dread1",[.045,.045,.19],[-.10,.015,1.36],"#17151a"],
+      ["dread2",[.045,.045,.21],[-.045,.055,1.39],"#17151a"],
+      ["dread3",[.045,.045,.18],[.025,.06,1.37],"#17151a"],
+      ["dread4",[.045,.045,.20],[.09,.025,1.34],"#17151a"],
+      ["leftLeg",[.095,.105,.39],[-.115,0,.20],"#30384a"],
+      ["rightLeg",[.095,.105,.39],[.115,0,.20],"#30384a"],
+      ["leftShoe",[.105,.17,.085],[-.115,-.055,.065],"#f2a900"],
+      ["rightShoe",[.105,.17,.085],[.115,-.055,.065],"#f2a900"],
+      ["leftSleeve",[.105,.11,.29],[-.30,0,.76],"#f2a900"],
+      ["rightSleeve",[.105,.11,.29],[.30,0,.76],"#f2a900"],
+      ["leftHand",[.065,.065,.075],[-.31,0,.49],"#8b513c"],
+      ["rightHand",[.065,.065,.075],[.31,0,.49],"#8b513c"],
+      ["backpack",[.22,.10,.27],[0,.19,.72],"#34384a"],
+      ["chain",[.12,.025,.025],[0,-.205,.83],"#e8bd52"]
     ];
-    avatar=specs.map(([name,radii,offset])=>({
-      name,radii,offset,
-      entity:viewer.entities.add({name:"Giant Explorer "+name,position:ground,ellipsoid:{
-        radii:new Cesium.Cartesian3(...radii),material:Cesium.Color.fromCssColorString(
-          name==="head"||name.includes("Arm")?"#9b654b":name==="torso"?"#16b6d5":"#243d68"),
-        outline:true,outlineColor:Cesium.Color.BLACK.withAlpha(.35)
+    avatar=specs.map(([name,radii,offset,color])=>({
+      name,radii,offset,color,
+      entity:viewer.entities.add({name:"KAI "+name,position:ground,ellipsoid:{
+        radii:new Cesium.Cartesian3(...radii),material:Cesium.Color.fromCssColorString(color),
+        outline:true,outlineColor:Cesium.Color.BLACK.withAlpha(.22)
       }})
     }));
   };
   const placeAvatar = () => {
     if(!ground||!avatar.length)return;
-    const scale=height/15, orientation=Cesium.Transforms.headingPitchRollQuaternion(
+    const scale=height/1.8, orientation=Cesium.Transforms.headingPitchRollQuaternion(
       ground,new Cesium.HeadingPitchRoll(heading,0,0));
     for(const part of avatar){
-      part.entity.position=localPoint(ground,part.offset[0]*height,part.offset[1]*height,part.offset[2]*height);
+      let ox=part.offset[0], oy=part.offset[1], oz=part.offset[2];
+      const gait=Math.sin(walkPhase);
+      if(part.name==="leftLeg"||part.name==="leftShoe") ox+=gait*.055;
+      if(part.name==="rightLeg"||part.name==="rightShoe") ox-=gait*.055;
+      if(part.name==="leftSleeve"||part.name==="leftHand") ox+=gait*.025;
+      if(part.name==="rightSleeve"||part.name==="rightHand") ox-=gait*.025;
+      part.entity.position=localPoint(ground,ox*height,oy*height,oz*height);
       part.entity.orientation=orientation;
       part.entity.ellipsoid.radii=new Cesium.Cartesian3(...part.radii.map(v=>v*scale));
     }
@@ -165,7 +182,7 @@
       viewer.scene.screenSpaceCameraController.enableTilt=false;
       viewer.scene.screenSpaceCameraController.enableLook=false;
       viewer.scene.screenSpaceCameraController.enableTranslate=false;
-      viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(CENTER.lon,CENTER.lat,420),orientation:{heading:0,pitch:Cesium.Math.toRadians(-38),roll:0}});
+      viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(CENTER.lon,CENTER.lat,90),orientation:{heading:0,pitch:Cesium.Math.toRadians(-38),roll:0}});
       tileset=await Cesium.createGooglePhotorealistic3DTileset({key});
       viewer.scene.primitives.add(tileset);
       setStatus("Google 3D tiles requested. Waiting for Castleberry Hill surface geometry…");
@@ -186,7 +203,8 @@
     const dt=Math.min(.05,(now-last)/1000); last=now;
     const mag=Math.hypot(input.x,input.y);
     if(ground&&mag>.06){
-      const speed=sprint?10:5, norm=Math.max(1,mag), fwd=input.y/norm, str=input.x/norm;
+      const speed=sprint?5.2:2.8, norm=Math.max(1,mag), fwd=input.y/norm, str=input.x/norm;
+      walkPhase+=dt*(sprint?13:8);
       const east=(Math.sin(heading)*fwd+Math.cos(heading)*str)*speed*dt;
       const north=(Math.cos(heading)*fwd-Math.sin(heading)*str)*speed*dt;
       const next={lat:player.lat+north/111319.5,lon:player.lon+east/(111319.5*Math.cos(player.lat*Math.PI/180))};
@@ -202,8 +220,8 @@
   $("height").addEventListener("input",e=>{height=Number(e.target.value);updateHud();placeAvatar();});
   $("discover").addEventListener("click",discover);
   $("journal").addEventListener("click",()=>{$("drawer").style.display=$("drawer").style.display==="block"?"none":"block";});
-  $("zoomIn").addEventListener("click",()=>{range=Math.max(25,range-10);});
-  $("zoomOut").addEventListener("click",()=>{range=Math.min(180,range+10);});
+  $("zoomIn").addEventListener("click",()=>{range=Math.max(5,range-2);});
+  $("zoomOut").addEventListener("click",()=>{range=Math.min(28,range+2);});
   $("sprint").addEventListener("pointerdown",e=>{e.preventDefault();sprint=true;$("sprint").textContent="Sprinting";});
   ["pointerup","pointercancel","lostpointercapture"].forEach(type=>$("sprint").addEventListener(type,()=>{sprint=false;$("sprint").textContent="Hold to sprint";}));
   $("stick").addEventListener("pointerdown",e=>{e.preventDefault();stickId=e.pointerId;$("stick").setPointerCapture(e.pointerId);const r=$("stick").getBoundingClientRect();stickCenter={x:r.left+r.width/2,y:r.top+r.height/2};});
